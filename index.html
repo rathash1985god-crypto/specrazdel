@@ -33,7 +33,7 @@
       }
     }
     </script>
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link href="https://unpkg.com/aos@2.3.1/dist/aos.css" rel="stylesheet">
@@ -455,6 +455,10 @@
             .sections-checkboxes { grid-template-columns: 1fr; }
         }
     </style>
+    <meta property="og:image" content="https://www.specrazdel56.ru/assets/img/6d973a13-0343-45e6-abd4-4c5f8f274799-12119908.jpeg">
+    <meta property="og:image:width" content="1920">
+    <meta property="og:image:height" content="1261">
+    <meta property="og:image:alt" content="СпецРаздел ПД — разработка специальных разделов проектной документации">
 </head>
 <body>
 
@@ -620,7 +624,7 @@
         <div class="cloud-banner">
             <h3>Архив документов в облаке</h3>
             <p>Полный образец разделов и структурированные примеры доступны по ссылке в облачном хранилище</p>
-            <a href="https://disk.360.yandex.ru/d/h34c8HWqC3I8Hg" target="_blank" class="btn-cloud">Открыть архив в Яндекс.Диске</a>
+            <a href="https://disk.360.yandex.ru/d/h34c8HWqC3I8Hg" target="_blank" class="btn-cloud" rel="noopener">Открыть архив в Яндекс.Диске</a>
         </div>
 
         <div class="year-block">
@@ -801,12 +805,46 @@
             }
         }
 
+        function escapeHtml(value) {
+            return String(value == null ? '' : value)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        // Ссылка на новость допускается только в пределах своего домена (или относительная).
+        function safeNewsHref(url) {
+            const raw = String(url || '').trim();
+            if (!raw) return 'news.html';
+            if (/^https:\/\/(www\.)?specrazdel56\.ru\//i.test(raw)) return raw;
+            if (raw.startsWith('/') && !raw.startsWith('//')) return raw;
+            return 'news.html';
+        }
+
+        // Дата в news.json — «ДД.ММ.ГГГГ», Date() такое не понимает, парсим вручную.
+        function parseNewsDate(raw) {
+            const s = String(raw || '').trim();
+            const m = s.match(/^(\d{2})\.(\d{2})\.(\d{4})/);
+            if (m) return new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]), 23, 59, 59);
+            const d = new Date(s);
+            return Number.isNaN(d.getTime()) ? null : d;
+        }
+
+        // Не показываем материалы с датой публикации в будущем.
+        function isPublished(item) {
+            const d = parseNewsDate(item && (item.published_at_iso || item.date));
+            return !d || d.getTime() <= Date.now();
+        }
+
         // Загрузка 3 последних новостей из news.json
         async function loadLatestHeroNews() {
             const box = document.getElementById('heroNewsList');
             if (!box) return;
             try {
-                const resp = await fetch('./news.json?t=' + Date.now());
+                // Единственный источник новостей — news.json (кэшируется браузером).
+                const resp = await fetch('./news.json');
                 if (!resp.ok) return;
                 const data = await resp.json();
                 let items = [];
@@ -815,16 +853,13 @@
                 } else if (data && typeof data === 'object') {
                     items = data.items || data.news || data.articles || data.posts || [];
                 }
-                const latest = items.slice(0, 3);
+                const latest = items.filter(isPublished).slice(0, 3);
                 if (!latest.length) return;
 
                 box.innerHTML = latest.map(item => {
-                    const href = (item.url && String(item.url).trim()) ? item.url : 'news.html';
-                    const date = item.date || '';
-                    const title = String(item.title || 'Новость проектирования')
-                        .replace(/&/g, '&amp;')
-                        .replace(/</g, '&lt;')
-                        .replace(/>/g, '&gt;');
+                    const href = safeNewsHref(item.url);
+                    const date = escapeHtml(item.date || '');
+                    const title = escapeHtml(item.title || 'Новость проектирования');
                     return `<a href="${href}" class="hero-news-item">
                         ${date ? `<span class="hero-news-date">${date}</span>` : ''}
                         <span class="hero-news-title">${title}</span>
@@ -952,7 +987,7 @@
     </script>
 
     <!-- Чат-виджет нейропродавца Петра -->
-    <script src="petr_widget.js" defer></script>
+    <script src="/petr_widget.js" defer></script>
 
     <!-- Vercel Analytics -->
     <script>

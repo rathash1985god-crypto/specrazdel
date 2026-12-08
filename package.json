@@ -1,0 +1,16 @@
+{
+  "name": "specrazdel-site",
+  "version": "1.1.0",
+  "private": true,
+  "description": "Сайт specrazdel56.ru — специальные разделы проектной документации (ПБ, ГОЧС, ТБЭ, АТЗ)",
+  "type": "module",
+  "scripts": {
+    "dev": "vercel dev",
+    "build": "node scripts/build-content.mjs",
+    "lint": "html-validate \"*.html\" \"news/**/*.html\"",
+    "check": "node scripts/check-domain.mjs"
+  },
+  "devDependencies": {
+    "html-validate": "^8.0.0"
+  }
+}

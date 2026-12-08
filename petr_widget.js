@@ -109,6 +109,9 @@
 
   const box = document.createElement("div");
   box.id = "petr-box";
+  box.setAttribute("role", "dialog");
+  box.setAttribute("aria-modal", "true");
+  box.setAttribute("aria-label", "Чат с консультантом");
   box.innerHTML = `
     <div class="petr-header">
       <div class="petr-title-wrap">
@@ -120,10 +123,10 @@
         <button class="petr-close" id="petrCloseBtn" type="button" aria-label="Закрыть">&times;</button>
       </div>
     </div>
-    <div class="petr-messages" id="petrMessages"></div>
+    <div class="petr-messages" id="petrMessages" role="log" aria-live="polite" aria-label="Сообщения чата"></div>
     <form class="petr-input-row" id="petrForm">
       <input class="petr-input" id="petrInput" type="text" maxlength="1000" placeholder="Напишите сообщение..." autocomplete="off">
-      <button class="petr-send" id="petrSendBtn" type="submit">→</button>
+      <button class="petr-send" id="petrSendBtn" type="submit" aria-label="Отправить сообщение">→</button>
     </form>
   `;
 
@@ -138,6 +141,7 @@
   const launcherDot = document.getElementById("petrLauncherDot");
   const launcherLabel = document.getElementById("petrLauncherLabel");
   const headerDot = document.getElementById("petrHeaderDot");
+  let statusTimer = null;
 
   function addMessage(text, who) {
     const div = document.createElement("div");
@@ -158,6 +162,19 @@
     statusText.textContent = online
       ? "Онлайн • Пн–Пт с 9:00 до 20:00"
       : "Не в сети • Пн–Пт с 9:00 до 20:00";
+  }
+
+  function startStatusPolling() {
+    if (statusTimer) return;
+    refreshStatus();
+    statusTimer = setInterval(refreshStatus, 15000);
+  }
+
+  function stopStatusPolling() {
+    if (statusTimer) {
+      clearInterval(statusTimer);
+      statusTimer = null;
+    }
   }
 
   async function refreshStatus() {
@@ -250,7 +267,9 @@
   function openChat(context, prefill) {
     if (context) currentContext = context;
     isOpen = true;
+    launcher.setAttribute("aria-expanded", "true");
     box.classList.add("open");
+    startStatusPolling();
     if (!messagesEl.children.length) {
       addMessage("Здравствуйте! Я Пётр. Чем могу помочь? Задавайте любой вопрос.", "bot");
     }
@@ -265,7 +284,9 @@
   launcher.addEventListener("click", () => {
     if (isOpen) {
       isOpen = false;
+      launcher.setAttribute("aria-expanded", "false");
       box.classList.remove("open");
+      stopStatusPolling();
     } else {
       openChat();
     }
@@ -273,7 +294,18 @@
 
   document.getElementById("petrCloseBtn").addEventListener("click", () => {
     isOpen = false;
+    launcher.setAttribute("aria-expanded", "false");
     box.classList.remove("open");
+    stopStatusPolling();
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && isOpen) {
+      isOpen = false;
+      launcher.setAttribute("aria-expanded", "false");
+      box.classList.remove("open");
+      stopStatusPolling();
+    }
   });
 
   formEl.addEventListener("submit", (e) => {
@@ -281,7 +313,7 @@
     sendMessage(inputEl.value);
   });
 
+  launcher.setAttribute("aria-expanded", "false");
   window.openPetrChat = openChat;
   refreshStatus();
-  setInterval(refreshStatus, 15000);
 })();

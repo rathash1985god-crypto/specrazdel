@@ -10,7 +10,7 @@
     <meta property="og:title" content="Определитель АУП, СПС и АДПИ по СП 486.1311500.2020 | СпецРаздел ПД">
     <meta property="og:description" content="Инженерный подбор систем противопожарной автоматики для промышленных, складских и гражданских объектов с выгрузкой заключения в Ворд.">
     <meta property="og:url" content="https://www.specrazdel56.ru/calc-sp486.html">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
@@ -143,6 +143,10 @@
             .grid-2, .grid-3, .grid-4, .check-grid, .kpi-row, .room-row { grid-template-columns: 1fr; }
         }
     </style>
+    <meta property="og:image" content="https://www.specrazdel56.ru/assets/img/6d973a13-0343-45e6-abd4-4c5f8f274799-12119908.jpeg">
+    <meta property="og:image:width" content="1920">
+    <meta property="og:image:height" content="1261">
+    <meta property="og:image:alt" content="СпецРаздел ПД — разработка специальных разделов проектной документации">
 </head>
 <body>
 
@@ -536,7 +540,7 @@ function runSp486() {
     document.getElementById("btnPrint").style.display = "inline-flex";
 
     lastWordHtml = `
-        <h1>Заключение по определению состава АУП, СПС и АДПИ</h1>
+        <h2>Заключение по определению состава АУП, СПС и АДПИ</h2>
         <p><strong>Объект:</strong> ${objName}<br><strong>Характеристики:</strong> ${fpoInfo} | Площадь здания: ${bArea} м² | Вид работ: ${workType === "recon" ? "Реконструкция (ст. 4 ФЗ-123)" : "Новое строительство"}<br><strong>Нормативная база:</strong> ${sp486EditionText}<br><strong>Дата расчёта:</strong> ${new Date().toLocaleDateString('ru-RU')}</p>
         ${alertsHtml}
         <h3>Итоговая таблица требований (Таблицы 1–4 СП 486.1311500.2020)</h3>
@@ -573,5 +577,7 @@ function exportWord() {
 <!-- Аналитика -->
 <script>window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };</script>
 <script defer src="/_vercel/insights/script.js"></script>
+    <!-- Чат-виджет консультанта -->
+    <script src="/petr_widget.js" defer></script>
 </body>
 </html>

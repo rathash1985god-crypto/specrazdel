@@ -10,7 +10,7 @@
     <meta property="og:title" content="Калькулятор противопожарных разрывов по Приложению А СП 4.13130.2013">
     <meta property="og:description" content="Двусторонний расчёт падающего теплового потока q_пад < q_доп, проверка применимости и подбор минимального безопасного разрыва с выгрузкой в Word.">
     <meta property="og:url" content="https://www.specrazdel56.ru/calc-razryvy-sp4.html">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
@@ -126,6 +126,10 @@
             .grid-2, .grid-3, .check-grid, .kpi-row { grid-template-columns: 1fr; }
         }
     </style>
+    <meta property="og:image" content="https://www.specrazdel56.ru/assets/img/6d973a13-0343-45e6-abd4-4c5f8f274799-12119908.jpeg">
+    <meta property="og:image:width" content="1920">
+    <meta property="og:image:height" content="1261">
+    <meta property="og:image:alt" content="СпецРаздел ПД — разработка специальных разделов проектной документации">
 </head>
 <body>
 
@@ -597,7 +601,7 @@ function runCalculation() {
     document.getElementById("detailsBlock").innerHTML = detailsHtml;
 
     lastReportHtml = `
-        <h1>Расчёт безопасного противопожарного расстояния по Приложению А СП 4.13130.2013</h1>
+        <h2>Расчёт безопасного противопожарного расстояния по Приложению А СП 4.13130.2013</h2>
         <p><strong>Объект:</strong> ${objName}<br><strong>Дата расчёта:</strong> ${new Date().toLocaleDateString('ru-RU')}<br><strong>Выполнено на:</strong> https://www.specrazdel56.ru/calc-razryvy-sp4.html</p>
         ${verdictHtml}
         <h3>Сводная таблица результатов</h3>
@@ -636,5 +640,7 @@ function exportToWord() {
 <!-- Vercel Analytics -->
 <script>window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };</script>
 <script defer src="/_vercel/insights/script.js"></script>
+    <!-- Чат-виджет консультанта -->
+    <script src="/petr_widget.js" defer></script>
 </body>
 </html>

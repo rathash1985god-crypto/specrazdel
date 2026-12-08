@@ -1,5 +1,5 @@
 {
-  "last_checked": "2026-12-08",
+  "last_checked": "2026-11-21",
   "baseline": "Перечень НД по Приказу Росстандарта от 28.11.2025 № 2594 (ред. от 21.01.2026)",
   "active_norms": [
     {
@@ -72,7 +72,7 @@
       "code": "СП 6.13130.2021",
       "edition": "ред. 01.09.2025",
       "area": "Электроустановки (категории надёжности)",
-      "status": "ACTIVE",
+      "status": "UNMONITORED",
       "monitor_url": "",
       "last_status_hash": ""
     },
@@ -81,7 +81,7 @@
       "code": "СП 7.13130.2013",
       "edition": "ред. 01.12.2023",
       "area": "Противодымная защита (ПДВ)",
-      "status": "ACTIVE",
+      "status": "UNMONITORED",
       "monitor_url": "",
       "last_status_hash": "9eca5edcd8947628",
       "detected_status": "СТАТУС УТОЧНЯЕТСЯ",
@@ -120,7 +120,7 @@
       "code": "СП 12.13130.2009",
       "edition": "ред. 01.01.2023",
       "area": "Категории помещений и зданий",
-      "status": "ACTIVE",
+      "status": "UNMONITORED",
       "monitor_url": "",
       "last_status_hash": "7b1981d2910a2799",
       "detected_status": "СТАТУС УТОЧНЯЕТСЯ",
@@ -133,7 +133,7 @@
       "code": "СП 484.1311500.2020",
       "edition": "ред. 01.09.2025",
       "area": "Системы пожарной сигнализации (общие)",
-      "status": "ACTIVE",
+      "status": "UNMONITORED",
       "monitor_url": "",
       "last_status_hash": "bd10dddaa76f69bb",
       "detected_status": "СТАТУС УТОЧНЯЕТСЯ",
@@ -146,7 +146,7 @@
       "code": "СП 485.1311500.2020",
       "edition": "ред. 01.09.2025",
       "area": "АПС (автоматическая пожарная сигнализация)",
-      "status": "ACTIVE",
+      "status": "UNMONITORED",
       "monitor_url": "",
       "last_status_hash": "40e61d2389241b18",
       "detected_status": "СТАТУС УТОЧНЯЕТСЯ",

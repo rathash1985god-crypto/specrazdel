@@ -10,7 +10,7 @@
     <meta property="og:title" content="Калькулятор НПВ и ВПВ по СП 8, СП 10 и ФЗ-123 | СпецРаздел ПД">
     <meta property="og:description" content="Определение необходимости НПВ и ВПВ со всеми исключениями (п. 1.4 СП 10, ст. 68 и ст. 99 ФЗ-123), расхода воды и запаса в резервуарах с выгрузкой в Ворд.">
     <meta property="og:url" content="https://www.specrazdel56.ru/calc-sp8-sp10.html">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
@@ -123,6 +123,10 @@
             .grid-2, .grid-3, .grid-4, .check-grid, .verdict-grid { grid-template-columns: 1fr; }
         }
     </style>
+    <meta property="og:image" content="https://www.specrazdel56.ru/assets/img/6d973a13-0343-45e6-abd4-4c5f8f274799-12119908.jpeg">
+    <meta property="og:image:width" content="1920">
+    <meta property="og:image:height" content="1261">
+    <meta property="og:image:alt" content="СпецРаздел ПД — разработка специальных разделов проектной документации">
 </head>
 <body>
 
@@ -621,7 +625,7 @@ function calcWater() {
     document.getElementById("btnPrint").style.display = "inline-flex";
 
     lastWordHtml = `
-        <h1>Обоснование наружного (НПВ) и внутреннего (ВПВ) противопожарного водоснабжения</h1>
+        <h2>Обоснование наружного (НПВ) и внутреннего (ВПВ) противопожарного водоснабжения</h2>
         <p><strong>Объект:</strong> ${objName}<br>
         <strong>Параметры:</strong> Класс ${fpo}${isF5 ? `, категория ${cat}, ширина ${width} м` : ''}, степень огнестойкости ${deg}, класс КПО ${kpo}, этажность ${floors}, высота ${height} м, строительный объём ${vol} м³ (${volK.toFixed(2)} тыс. м³).<br>
         <strong>Нормативная база:</strong> ФЗ-123 (ст. 62, 68, 86, 99); ${normsLabel}.<br>
@@ -660,5 +664,7 @@ function exportWord() {
 <!-- Аналитика -->
 <script>window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };</script>
 <script defer src="/_vercel/insights/script.js"></script>
+    <!-- Чат-виджет консультанта -->
+    <script src="/petr_widget.js" defer></script>
 </body>
 </html>

@@ -10,7 +10,7 @@
     <meta property="og:title" content="Новости и статьи по проектированию | СпецРаздел ПД">
     <meta property="og:description" content="Нормативные изменения, разъяснения и практические материалы для проектировщиков.">
     <meta property="og:url" content="https://www.specrazdel56.ru/news.html">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
@@ -162,6 +162,10 @@
             .dir-btn { font-size: 0.8rem; padding: 6px 10px; }
         }
     </style>
+    <meta property="og:image" content="https://www.specrazdel56.ru/assets/img/6d973a13-0343-45e6-abd4-4c5f8f274799-12119908.jpeg">
+    <meta property="og:image:width" content="1920">
+    <meta property="og:image:height" content="1261">
+    <meta property="og:image:alt" content="СпецРаздел ПД — разработка специальных разделов проектной документации">
 </head>
 <body>
 
@@ -249,12 +253,81 @@
             return item.date || '';
         }
 
+        function escapeHtml(value) {
+            return String(value == null ? '' : value)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function parseNewsDate(raw) {
+            const str = String(raw || '').trim();
+            const m = str.match(/^(\d{2})\.(\d{2})\.(\d{4})/);
+            if (m) return new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]), 23, 59, 59);
+            const d = new Date(str);
+            return Number.isNaN(d.getTime()) ? null : d;
+        }
+
+        function isPublished(item) {
+            const d = parseNewsDate(item && (item.published_at_iso || item.date));
+            return !d || d.getTime() <= Date.now();
+        }
+
+        function safeNewsHref(url) {
+            const raw = String(url || '').trim();
+            if (!raw) return '';
+            if (/^https:\/\/(www\.)?specrazdel56\.ru\//i.test(raw)) return raw;
+            if (raw.startsWith('/') && !raw.startsWith('//')) return raw;
+            return '';
+        }
+
+        // full_content приходит из внешних источников (см. source_url) — чистим перед вставкой в DOM.
+        function sanitizeHtml(html) {
+            const ALLOWED_TAGS = new Set(['P', 'BR', 'STRONG', 'B', 'EM', 'I', 'U', 'S', 'UL', 'OL', 'LI',
+                'H2', 'H3', 'H4', 'BLOCKQUOTE', 'A', 'SPAN', 'DIV', 'TABLE', 'THEAD', 'TBODY', 'TR',
+                'TD', 'TH', 'IMG', 'FIGURE', 'FIGCAPTION', 'SUP', 'SUB', 'CODE', 'PRE', 'HR']);
+            const ALLOWED_ATTR = new Set(['href', 'src', 'alt', 'title', 'class', 'colspan', 'rowspan']);
+            const doc = new DOMParser().parseFromString(String(html || ''), 'text/html');
+            const walk = (node) => {
+                Array.from(node.children).forEach((child) => {
+                    if (!ALLOWED_TAGS.has(child.tagName)) {
+                        const parent = child.parentNode;
+                        Array.from(child.childNodes).forEach((n) => parent.insertBefore(n, child));
+                        parent.removeChild(child);
+                        walk(node);
+                        return;
+                    }
+                    Array.from(child.attributes).forEach((attr) => {
+                        const name = attr.name.toLowerCase();
+                        if (!ALLOWED_ATTR.has(name) || name.indexOf('on') === 0) {
+                            child.removeAttribute(attr.name);
+                        }
+                    });
+                    ['href', 'src'].forEach((prop) => {
+                        const value = (child.getAttribute(prop) || '').trim();
+                        if (value && !/^(https?:|mailto:|tel:|\/(?!\/)|#)/i.test(value)) {
+                            child.removeAttribute(prop);
+                        }
+                    });
+                    if (child.tagName === 'A') {
+                        child.setAttribute('rel', 'noopener noreferrer');
+                        if (child.getAttribute('target') === '_blank') {
+                            child.setAttribute('target', '_blank');
+                        } else {
+                            child.removeAttribute('target');
+                        }
+                    }
+                    walk(child);
+                });
+            };
+            walk(doc.body);
+            return doc.body.innerHTML;
+        }
+
         function getArticleUrl(item) {
-            if (!item.url) return '';
-            return String(item.url).replace(
-                /^https?:\/\/rathash1985god-crypto\.github\.io\/specrazdel/i,
-                'https://www.specrazdel56.ru'
-            );
+            return safeNewsHref(item && item.url);
         }
 
         function injectNewsSchema(newsList) {
@@ -343,11 +416,11 @@
                 const full = item.full_content || item.content || '';
                 const tagMatch = full.match(/((?:#[-а-яёa-z0-9_]+(?:[ ,]+|$))+)/i);
                 const tags = tagMatch ? tagMatch[1].match(/#[-а-яёa-z0-9_]+/gi) || [] : [];
-                const articleHtml = tags.length ? full.replace(tagMatch[1], '') : full;
+                const articleHtml = sanitizeHtml(tags.length ? full.replace(tagMatch[1], '') : full);
                 const articleUrl = getArticleUrl(item);
                 const titleHtml = articleUrl
-                    ? `<a href="${articleUrl}">${item.title}</a>`
-                    : item.title;
+                    ? `<a href="${escapeHtml(articleUrl)}">${escapeHtml(item.title)}</a>`
+                    : escapeHtml(item.title);
 
                 html += `
                     <article class="news-card" id="${item.id}">
@@ -375,10 +448,12 @@
                     return;
                 }
 
-                allNewsItems = newsList.map(item => ({
-                    ...item,
-                    _dir: resolveDirection(item)
-                }));
+                allNewsItems = newsList
+                    .filter(isPublished) // не показываем материалы с датой публикации в будущем
+                    .map(item => ({
+                        ...item,
+                        _dir: resolveDirection(item)
+                    }));
 
                 const urlDir = new URLSearchParams(window.location.search).get('dir');
                 if (urlDir && EDITORIAL_DIRECTIONS.some(d => d.id === urlDir)) {
@@ -405,5 +480,7 @@
         window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };
     </script>
     <script defer src="/_vercel/insights/script.js"></script>
+    <!-- Чат-виджет консультанта -->
+    <script src="/petr_widget.js" defer></script>
 </body>
 </html>

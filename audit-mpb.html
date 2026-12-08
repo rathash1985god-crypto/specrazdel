@@ -10,11 +10,15 @@
     <meta property="og:title" content="Экспресс-проверка нормативной базы раздела 9 МПБ | СпецРаздел ПД">
     <meta property="og:description" content="Загрузите ПДФ или Ворд раздела 9 МПБ — за 2 секунды получите таблицу проверки всех упомянутых СП, ФЗ, ГОСТ и ПП РФ с подсветкой отменённых норм.">
     <meta property="og:url" content="https://www.specrazdel56.ru/audit-mpb.html">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"
+            integrity="sha384-/1qUCSGwTur9vjf/z9lmu/eCUYbpOTgSjmpbMQZ1/CtX2v/WcAIKqRv+U1DUCG6e"
+            crossorigin="anonymous"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js"
+            integrity="sha384-nFoSjZIoH3CCp8W639jJyQkuPHinJ2NHe7on1xvlUA7SuGfJAfvMldrsoAVm6ECz"
+            crossorigin="anonymous"></script>
 
     <script type="application/ld+json">
     {
@@ -139,6 +143,10 @@
             .what-list, .kpi-row { grid-template-columns: 1fr; }
         }
     </style>
+    <meta property="og:image" content="https://www.specrazdel56.ru/assets/img/6d973a13-0343-45e6-abd4-4c5f8f274799-12119908.jpeg">
+    <meta property="og:image:width" content="1920">
+    <meta property="og:image:height" content="1261">
+    <meta property="og:image:alt" content="СпецРаздел ПД — разработка специальных разделов проектной документации">
 </head>
 <body>
 
@@ -234,7 +242,7 @@
 
 <script>
 if (window.pdfjsLib) {
-    pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+    pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"; // SRI на worker pdf.js не поддерживает
 }
 
 const FALLBACK_NORMS = {
@@ -319,6 +327,11 @@ function cleanText(raw) {
 async function processFile(file) {
     const name = file.name || "Документ";
     const low = name.toLowerCase();
+    const MAX_FILE_MB = 30;
+    if (file.size && file.size > MAX_FILE_MB * 1024 * 1024) {
+        setStatus(`Файл «${name}» слишком большой (${(file.size / 1048576).toFixed(1)} МБ). Загрузите документ до ${MAX_FILE_MB} МБ или разбейте его на части.`);
+        return;
+    }
     setStatus(`Читаю файл «${name}»...`);
 
     try {
@@ -329,14 +342,16 @@ async function processFile(file) {
             const buf = await file.arrayBuffer();
             const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
             const total = pdf.numPages;
-            const limit = Math.min(total, 150);
+            const limit = Math.min(total, 80); // больше 80 страниц не проверяем, чтобы не подвесить вкладку
             for (let i = 1; i <= limit; i++) {
                 setStatus(`Извлекаю текст из файла «${name}»: страница ${i} из ${limit}...`);
                 const page = await pdf.getPage(i);
                 const content = await page.getTextContent();
                 text += content.items.map(it => it.str).join(" ") + "\n";
             }
-            pagesInfo = `${total} стр.`;
+            pagesInfo = total > 80
+                ? `${total} стр. (проверены первые 80)`
+                : `${total} стр.`;
         } else if (low.endsWith(".docx")) {
             const buf = await file.arrayBuffer();
             const res = await mammoth.extractRawText({ arrayBuffer: buf });
@@ -364,8 +379,9 @@ async function processFile(file) {
 }
 
 function makeCodeRegex(code) {
-    const esc = code.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\\ \*/g, "\\*?");
-    return new RegExp(esc.replace(/\s+/g, "\\s*"), "i");
+    const esc = String(code).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    // Границы слева и запрет цифры справа: иначе «1.13130.2020» находится внутри «11.13130.2020».
+    return new RegExp("(^|[^0-9А-Яа-яA-Za-z])" + esc.replace(/\s+/g, "\\s*") + "(?![0-9])", "i");
 }
 
 function verifyNorms(fileName, pagesInfo, text) {
@@ -392,8 +408,7 @@ function verifyNorms(fileName, pagesInfo, text) {
         if (/ФЗ[-\s]*123/i.test(n.code)) {
             mentioned = /123[-\s]*ФЗ|ФЗ[-\s]*123|№\s*123-ФЗ/i.test(text);
         } else {
-            const digits = n.code.replace(/[^0-9.]/g, "");
-            mentioned = digits ? text.includes(digits) : false;
+            mentioned = makeCodeRegex(n.code).test(text);
         }
         return {
             code: n.code,
@@ -492,7 +507,7 @@ function verifyNorms(fileName, pagesInfo, text) {
     document.getElementById("otherDocsWrap").innerHTML = otherHtml;
 
     lastWordHtml = `
-        <h1>Таблица верификации нормативной базы раздела 9 МПБ</h1>
+        <h2>Таблица верификации нормативной базы раздела 9 МПБ</h2>
         <p>${passportHtml}</p>
         ${verdictHtml}
         <h3>1. Отменённые и требующие сверки документы</h3>
@@ -535,5 +550,7 @@ function exportWord() {
 <!-- Аналитика -->
 <script>window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };</script>
 <script defer src="/_vercel/insights/script.js"></script>
+    <!-- Чат-виджет консультанта -->
+    <script src="/petr_widget.js" defer></script>
 </body>
 </html>
