@@ -1,363 +1,267 @@
-// api/webchat.js — Vercel Serverless Function для чата Петра (без VPS, VPN и туннелей)
-// Автоматически поддерживает переменные Upstash/Vercel:
-//   KV_REST_API_URL / UPSTASH_REDIS_REST_URL / STORAGE_REST_API_URL
-//   KV_REST_API_TOKEN / UPSTASH_REDIS_REST_TOKEN / STORAGE_REST_API_TOKEN
-//   WEBCHAT_SECRET
-//
-// Публичные действия: status, send, lead, check.
-// Служебные (только с Authorization: Bearer WEBCHAT_SECRET): poll, reply, ack.
+// api/webchat.js — Vercel + Upstash, совместимый контракт send/check/poll/reply.
+// Локальная модель остаётся на ПК. WEBCHAT_SECRET хранится только на сервере и ПК.
+import { randomBytes, timingSafeEqual } from "node:crypto";
 
-const REDIS_URL = (
-  process.env.KV_REST_API_URL ||
-  process.env.UPSTASH_REDIS_REST_URL ||
-  process.env.STORAGE_REST_API_URL ||
-  ""
-).replace(/\/+$/, "");
-
-const REDIS_TOKEN =
-  process.env.KV_REST_API_TOKEN ||
-  process.env.UPSTASH_REDIS_REST_TOKEN ||
-  process.env.STORAGE_REST_API_TOKEN ||
-  "";
-
+const REDIS_URL = (process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL || process.env.STORAGE_REST_API_URL || "").replace(/\/+$/, "");
+const REDIS_TOKEN = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN || process.env.STORAGE_REST_API_TOKEN || "";
 const SECRET = process.env.WEBCHAT_SECRET || "";
-
-const ALLOWED_ORIGINS = [
-  "https://www.specrazdel56.ru",
-  "https://specrazdel56.ru",
-  "http://localhost:3000",
-];
-
-// Лимиты: защита от спама и от разгона стоимости Upstash.
-const LIMITS = {
-  statusPerMinute: 60, // виджет опрашивает статус раз в 15 с только при открытом чате
-  sendPerClient: 10, // сообщений за окно
-  sendPerIp: 30,
-  leadPerIp: 5,
-  windowSec: 600,
-};
-
-const CAPS = {
-  queue: 200,
-  processing: 200,
-  offlineLeads: 500,
-};
-
-const MAX_AGE_MS = {
-  queue: 6 * 60 * 60 * 1000, // 6 часов: дальше задание уже никому не нужно
-  processing: 15 * 60 * 1000, // 15 минут без ack — возвращаем в очередь
-  offlineLeads: 30 * 24 * 60 * 60 * 1000, // 30 суток хранения ПДн
-};
-
-async function redisCmd(commandArgs) {
-  if (!REDIS_URL || !REDIS_TOKEN) {
-    throw new Error("Upstash Redis env vars are missing");
-  }
-  const resp = await fetch(REDIS_URL, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${REDIS_TOKEN}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(commandArgs),
-  });
-  const data = await resp.json();
-  if (!resp.ok || data.error) {
-    throw new Error(data.error || `Redis HTTP ${resp.status}`);
-  }
-  return data.result;
+function setting(name, fallback, min, max) {
+  const n = Number(process.env[name]);
+  return Number.isFinite(n) && n >= min && n <= max ? n : fallback;
 }
+const HEARTBEAT_MS = setting("WEBCHAT_ONLINE_SECONDS", 60, 20, 300) * 1000;
+const LEASE_MS = setting("WEBCHAT_LEASE_SECONDS", 180, 60, 900) * 1000;
+const RESULT_TTL = setting("WEBCHAT_RESULT_TTL_SECONDS", 3600, 300, 86400);
+const QUEUE_AGE = 6 * 60 * 60 * 1000;
+const LEAD_AGE = 30 * 24 * 60 * 60 * 1000;
+const PENDING_TTL = Math.max(RESULT_TTL, Math.ceil(QUEUE_AGE / 1000));
+const ORIGINS = new Set(["https://www.specrazdel56.ru", "https://specrazdel56.ru", "http://localhost:3000"]);
 
-function setCors(req, res) {
-  const origin = req.headers.origin || "";
-  res.setHeader("Vary", "Origin");
-  if (ALLOWED_ORIGINS.includes(origin)) {
-    res.setHeader("Access-Control-Allow-Origin", origin);
-  }
-  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
-}
-
-// Сравнение без утечки по времени (без импорта node:crypto, чтобы не менять тип модуля).
-function safeEqual(a, b) {
-  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i += 1) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return diff === 0;
-}
-
-function isAuthorizedBot(req) {
-  if (!SECRET) return false;
-  const auth = req.headers.authorization || "";
-  return safeEqual(auth, `Bearer ${SECRET}`);
-}
-
-function clientIp(req) {
-  const fwd = String(req.headers["x-forwarded-for"] || "").split(",")[0].trim();
-  return fwd || (req.socket && req.socket.remoteAddress) || "unknown";
-}
-
-async function rateLimit(key, limit, windowSec = LIMITS.windowSec) {
-  const id = `petr:rl:${key}`;
-  const count = Number(await redisCmd(["INCR", id]));
-  if (count === 1) await redisCmd(["EXPIRE", id, windowSec]);
-  return count <= limit;
-}
-
-async function pushCapped(list, value, max) {
-  await redisCmd(["RPUSH", list, value]);
-  await redisCmd(["LTRIM", list, -max, -1]);
-}
-
-function parseBody(req) {
-  if (typeof req.body === "string") {
-    try {
-      return JSON.parse(req.body || "{}");
-    } catch (_) {
-      return {};
-    }
-  }
-  return req.body || {};
-}
-
-function cleanJob(raw) {
+async function redisCmd(args) {
+  if (!REDIS_URL || !REDIS_TOKEN) throw new Error("Missing Redis configuration");
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
   try {
-    const job = JSON.parse(raw);
-    if (!job || !job.jobId || !job.message) return null;
-    return job;
-  } catch (_) {
-    return null;
-  }
+    const response = await fetch(REDIS_URL, {
+      method: "POST", signal: controller.signal,
+      headers: { Authorization: `Bearer ${REDIS_TOKEN}`, "Content-Type": "application/json" },
+      body: JSON.stringify(args),
+    });
+    const data = await response.json();
+    if (!response.ok || data.error) throw new Error(data.error || `Redis HTTP ${response.status}`);
+    return data.result;
+  } finally { clearTimeout(timer); }
 }
 
-async function isPetrOnline() {
-  const lastSeen = await redisCmd(["GET", "petr:last_seen"]);
-  if (!lastSeen) return false;
-  return Date.now() - Number(lastSeen) < 25000; // 25 сек (под опрос раз в 10 сек)
+// Важные переходы очереди выполняются атомарно за один HTTP round-trip к Redis.
+const COMMON_LUA = `
+local function decode(raw)
+  if not raw then return nil end
+  local ok, item = pcall(cjson.decode, raw)
+  if ok and type(item) == 'table' then return item end
+  return nil
+end
+local function allowed(key, limit, seconds)
+  local count = redis.call('INCR', key)
+  if count == 1 then redis.call('EXPIRE', key, seconds) end
+  return count <= limit
+end
+local function removeJob(list, jobId)
+  local items = redis.call('LRANGE', list, 0, -1)
+  for _, raw in ipairs(items) do
+    local job = decode(raw)
+    if not job or job.jobId == jobId then redis.call('LREM', list, 0, raw) end
+  end
+end
+`;
+async function lua(script, args = []) {
+  return redisCmd(["EVAL", COMMON_LUA + script, 0, ...args]);
 }
 
-// Возвращаем в очередь задания, которые ПК забрал, но не подтвердил (упал, перезагрузка).
-async function requeueStaleProcessing() {
-  const items = await redisCmd(["LRANGE", "petr:processing", 0, -1]);
-  for (const raw of items) {
-    let job = null;
-    try {
-      job = JSON.parse(raw);
-    } catch (_) {
-      job = null;
-    }
-    if (!job) {
-      await redisCmd(["LREM", "petr:processing", 0, raw]);
-      continue;
-    }
-    const polledAt = Number(job._polledAt || 0);
-    if (Date.now() - polledAt > MAX_AGE_MS.processing) {
-      await redisCmd(["LREM", "petr:processing", 0, raw]);
-      const { _polledAt, ...rest } = job;
-      await pushCapped("petr:queue", JSON.stringify(rest), CAPS.queue);
-    }
-  }
-}
+const STATUS_LUA = `
+if not allowed('petr:rl:status:' .. ARGV[1], 60, 60) then return -1 end
+local seen = tonumber(redis.call('GET', 'petr:last_seen') or '0')
+if tonumber(ARGV[2]) - seen < tonumber(ARGV[3]) then return 1 end
+return 0
+`;
+const SEND_LUA = `
+local now = tonumber(ARGV[1])
+local job = decode(ARGV[2])
+if not allowed('petr:rl:send:client:' .. job.clientId, 10, 600) then return 'rate' end
+if not allowed('petr:rl:send:ip:' .. ARGV[3], 30, 600) then return 'rate' end
+local seen = tonumber(redis.call('GET', 'petr:last_seen') or '0')
+if now - seen >= tonumber(ARGV[4]) then
+  redis.call('RPUSH', 'petr:offline_leads', ARGV[2])
+  redis.call('LTRIM', 'petr:offline_leads', -500, -1)
+  return 'offline'
+end
+-- Не выбрасываем старые запросы клиентов при заполнении очереди.
+if redis.call('LLEN', 'petr:queue') + redis.call('LLEN', 'petr:processing') >= 200 then return 'busy' end
+redis.call('SET', 'petr:res:' .. job.jobId, cjson.encode({status='pending', createdAt=now}), 'EX', ARGV[5])
+redis.call('RPUSH', 'petr:queue', ARGV[2])
+return 'queued'
+`;
+const POLL_LUA = `
+local now = tonumber(ARGV[1])
+redis.call('SET', 'petr:last_seen', ARGV[1], 'EX', ARGV[7])
+-- Убираем завершённые legacy-задания; незавершённые возвращаем после истечения lease.
+local processing = redis.call('LRANGE', 'petr:processing', 0, -1)
+for _, raw in ipairs(processing) do
+  local job = decode(raw)
+  if not job or not job.jobId then
+    redis.call('LREM', 'petr:processing', 0, raw)
+  else
+    local result = decode(redis.call('GET', 'petr:res:' .. job.jobId))
+    if result and result.status == 'done' then
+      redis.call('LREM', 'petr:processing', 0, raw)
+    elseif now - tonumber(job._polledAt or 0) > tonumber(ARGV[2]) then
+      redis.call('LREM', 'petr:processing', 0, raw)
+      job._polledAt = nil
+      redis.call('RPUSH', 'petr:queue', cjson.encode(job))
+    end
+  end
+end
+local function expireItems(list, age)
+  for _, raw in ipairs(redis.call('LRANGE', list, 0, -1)) do
+    local job = decode(raw)
+    if not job or now - tonumber(job.ts or 0) > age then
+      redis.call('LREM', list, 0, raw)
+      if job and job.jobId then
+        local previous = decode(redis.call('GET', 'petr:res:' .. job.jobId))
+        if not previous or previous.status ~= 'done' then
+          redis.call('SET', 'petr:res:' .. job.jobId, cjson.encode({status='expired'}), 'EX', 3600)
+        end
+      end
+    end
+  end
+end
+expireItems('petr:queue', tonumber(ARGV[3]))
+expireItems('petr:offline_leads', tonumber(ARGV[4]))
+local jobs = {}
+for i = 1, tonumber(ARGV[5]) do
+  local raw = redis.call('LPOP', 'petr:queue')
+  if not raw then break end
+  local job = decode(raw)
+  if job and job.jobId and job.clientId and job.message then
+    local result = decode(redis.call('GET', 'petr:res:' .. job.jobId))
+    if not result or result.status ~= 'done' then
+      local leased = decode(raw)
+      leased._polledAt = now
+      redis.call('RPUSH', 'petr:processing', cjson.encode(leased))
+      table.insert(jobs, cjson.encode(job))
+    end
+  end
+end
+local leads = {}
+for i = 1, 10 do
+  local raw = redis.call('LPOP', 'petr:offline_leads')
+  if not raw then break end
+  if decode(raw) then table.insert(leads, raw) end
+end
+return {jobs, leads}
+`;
+const REPLY_LUA = `
+local key = 'petr:res:' .. ARGV[1]
+local previous = decode(redis.call('GET', key))
+local accepted = 1
+-- Повтор POST после потери HTTP-подтверждения не меняет первый готовый ответ.
+if previous and previous.status == 'done' then
+  accepted = 0
+else
+  redis.call('SET', key, ARGV[2], 'EX', ARGV[3])
+end
+-- Сохранение результата И подтверждение processing — одна атомарная операция.
+removeJob('petr:processing', ARGV[1])
+removeJob('petr:queue', ARGV[1])
+return accepted
+`;
 
-async function dropStale(list, maxAgeMs) {
-  const items = await redisCmd(["LRANGE", list, 0, -1]);
-  for (const raw of items) {
-    let ts = 0;
-    try {
-      ts = Number(JSON.parse(raw).ts || 0);
-    } catch (_) {
-      ts = 0;
-    }
-    if (!ts || Date.now() - ts > maxAgeMs) {
-      await redisCmd(["LREM", list, 0, raw]);
-    }
-  }
+function authorized(req) {
+  const got = Buffer.from(String(req.headers.authorization || ""));
+  const want = Buffer.from(`Bearer ${SECRET}`);
+  return Boolean(SECRET) && got.length === want.length && timingSafeEqual(got, want);
 }
+function bodyOf(req) {
+  if (typeof req.body === "string") { try { return JSON.parse(req.body); } catch { return {}; } }
+  return req.body && typeof req.body === "object" ? req.body : {};
+}
+function clientIdOf(value) {
+  const id = String(value || "");
+  return /^[A-Za-z0-9_-]{1,64}$/.test(id) && !["anon", "anonymous", "offline"].includes(id) ? id : "";
+}
+function validJobId(value) { return /^job_[A-Za-z0-9_]{1,120}$/.test(value); }
 
 export default async function handler(req, res) {
-  setCors(req, res);
-  if (req.method === "OPTIONS") {
-    return res.status(200).end();
-  }
-
-  const action = String(req.query.action || "").trim();
-  const ip = clientIp(req);
-
+  const origin = req.headers.origin || "";
+  res.setHeader("Vary", "Origin");
+  if (ORIGINS.has(origin)) res.setHeader("Access-Control-Allow-Origin", origin);
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+  res.setHeader("Cache-Control", "no-store");
+  if (req.method === "OPTIONS") return res.status(200).end();
+  const action = String(req.query.action || "");
+  const ip = String(req.headers["x-forwarded-for"] || req.socket?.remoteAddress || "unknown").split(",")[0].trim();
+  const fail = (code, error) => res.status(code).json({ ok: false, error });
   try {
-    // 1. Проверка статуса Петра (онлайн ли ПК)
+    if (["poll", "reply", "ack", "progress"].includes(action) && !authorized(req)) return fail(401, "Unauthorized");
     if (req.method === "GET" && action === "status") {
-      if (!(await rateLimit(`status:${ip}`, LIMITS.statusPerMinute, 60))) {
-        return res.status(429).json({ ok: false, error: "Too many requests" });
-      }
-      const online = await isPetrOnline();
-      return res.status(200).json({ ok: true, online });
+      const online = Number(await lua(STATUS_LUA, [ip, Date.now(), HEARTBEAT_MS]));
+      if (online === -1) return fail(429, "Too many requests");
+      return res.status(200).json({ ok: true, online: online === 1 });
     }
-
-    // 2. Посетитель отправляет сообщение в очередь
     if (req.method === "POST" && action === "send") {
-      const body = parseBody(req);
+      const body = bodyOf(req);
+      const clientId = clientIdOf(body.clientId);
       const message = String(body.message || "").trim().slice(0, 1200);
-      const clientId = String(body.clientId || "anon").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64) || "anon";
       const context = String(body.context || "Сайт specrazdel56.ru").replace(/[\u0000-\u001f]/g, " ").slice(0, 100);
-
-      if (!message) {
-        return res.status(400).json({ ok: false, error: "Empty message" });
-      }
-      if (!(await rateLimit(`send:client:${clientId}`, LIMITS.sendPerClient))) {
-        return res.status(429).json({ ok: false, error: "Too many messages" });
-      }
-      if (!(await rateLimit(`send:ip:${ip}`, LIMITS.sendPerIp))) {
-        return res.status(429).json({ ok: false, error: "Too many messages" });
-      }
-
-      const online = await isPetrOnline();
-      if (!online) {
-        // Сообщение не теряем: сохраняем как офлайн-лид с тем же TTL-контролем.
-        await pushCapped(
-          "petr:offline_leads",
-          JSON.stringify({ clientId, email: "", message, context, ts: Date.now() }),
-          CAPS.offlineLeads
-        );
-        return res.status(200).json({ ok: true, online: false, status: "offline" });
-      }
-
-      const jobId = `job_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      if (!clientId) return fail(400, "A unique clientId is required");
+      if (!message) return fail(400, "Empty message");
+      const jobId = `job_${Date.now()}_${randomBytes(12).toString("hex")}`;
       const job = { jobId, clientId, message, context, ts: Date.now() };
-
-      await redisCmd(["SET", `petr:res:${jobId}`, JSON.stringify({ status: "pending" }), "EX", 180]);
-      await pushCapped("petr:queue", JSON.stringify(job), CAPS.queue);
-
-      return res.status(200).json({ ok: true, online: true, jobId });
+      const state = await lua(SEND_LUA, [Date.now(), JSON.stringify(job), ip, HEARTBEAT_MS, PENDING_TTL]);
+      if (state === "rate") return fail(429, "Too many messages");
+      if (state === "busy") return fail(503, "Chat queue is busy; please try again shortly");
+      if (state === "offline") return res.status(200).json({ ok: true, online: false, status: "offline" });
+      return res.status(200).json({ ok: true, online: true, jobId, pollAfterMs: 1000 });
     }
-
-    // 3. Посетитель проверяет, пришёл ли ответ Петра
     if (req.method === "GET" && action === "check") {
-      const jobId = String(req.query.jobId || "").trim();
-      if (!/^job_[A-Za-z0-9_]+$/.test(jobId)) {
-        return res.status(400).json({ ok: false, error: "Missing jobId" });
-      }
+      const jobId = String(req.query.jobId || "");
+      if (!validJobId(jobId)) return fail(400, "Invalid jobId");
       const raw = await redisCmd(["GET", `petr:res:${jobId}`]);
-      if (!raw) {
-        return res.status(200).json({ ok: true, status: "expired" });
-      }
-      let parsed = {};
-      try {
-        parsed = JSON.parse(raw);
-      } catch (_) {
-        parsed = {};
-      }
-      return res.status(200).json({ ok: true, ...parsed });
+      const result = raw ? JSON.parse(raw) : { status: "expired" };
+      return res.status(200).json({ ok: true, ...result });
     }
-
-    // 4. Офлайн-заявка на КП (когда ПК выключен — сохранится и попадёт в pipeline.db при включении)
     if (req.method === "POST" && action === "lead") {
-      const body = parseBody(req);
+      const body = bodyOf(req);
       const email = String(body.email || "").trim().slice(0, 120);
       const message = String(body.message || "").trim().slice(0, 1000);
-      const clientId = String(body.clientId || "offline").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64) || "offline";
+      const clientId = clientIdOf(body.clientId) || `offline_${randomBytes(12).toString("hex")}`;
       const context = String(body.context || "Запрос КП (офлайн)").replace(/[\u0000-\u001f]/g, " ").slice(0, 100);
-
-      if (!email && !message) {
-        return res.status(400).json({ ok: false, error: "Empty lead" });
-      }
-      if (!(await rateLimit(`lead:ip:${ip}`, LIMITS.leadPerIp))) {
-        return res.status(429).json({ ok: false, error: "Too many requests" });
-      }
-
-      await pushCapped(
-        "petr:offline_leads",
-        JSON.stringify({ clientId, email, message, context, ts: Date.now() }),
-        CAPS.offlineLeads
-      );
+      if (!email && !message) return fail(400, "Empty lead");
+      const result = await lua(`
+if not allowed('petr:rl:lead:ip:' .. ARGV[1], 5, 600) then return 0 end
+redis.call('RPUSH', 'petr:offline_leads', ARGV[2])
+redis.call('LTRIM', 'petr:offline_leads', -500, -1)
+return 1`, [ip, JSON.stringify({ clientId, email, message, context, ts: Date.now() })]);
+      if (!Number(result)) return fail(429, "Too many requests");
       return res.status(200).json({ ok: true });
     }
-
-    // 5. ПК Петра (petr_bot.py) забирает очередь и обновляет heartbeat
     if (req.method === "GET" && action === "poll") {
-      if (!isAuthorizedBot(req)) {
-        return res.status(401).json({ ok: false, error: "Unauthorized" });
-      }
-      await redisCmd(["SET", "petr:last_seen", String(Date.now()), "EX", 60]);
-      await requeueStaleProcessing();
-      await dropStale("petr:queue", MAX_AGE_MS.queue);
-      await dropStale("petr:offline_leads", MAX_AGE_MS.offlineLeads);
-
-      const jobs = [];
-      for (let i = 0; i < 3; i += 1) {
-        const raw = await redisCmd(["LPOP", "petr:queue"]);
-        if (!raw) break;
-        const job = cleanJob(raw);
-        if (!job) continue;
-        // Дублируем в processing: если бот не пришлёт ack, задание вернётся в очередь.
-        await pushCapped("petr:processing", JSON.stringify({ ...job, _polledAt: Date.now() }), CAPS.processing);
-        jobs.push(job);
-      }
-
-      const offlineLeads = [];
-      for (let i = 0; i < 10; i += 1) {
-        const raw = await redisCmd(["LPOP", "petr:offline_leads"]);
-        if (!raw) break;
-        try {
-          offlineLeads.push(JSON.parse(raw));
-        } catch (_) {
-          /* битый элемент пропускаем */
-        }
-      }
-
-      return res.status(200).json({ ok: true, jobs, offline_leads: offlineLeads });
+      const number = Number(req.query.limit ?? 3);
+      const limit = Number.isFinite(number) ? Math.min(10, Math.max(0, Math.floor(number))) : 3;
+      const [jobs, leads] = await lua(POLL_LUA, [Date.now(), LEASE_MS, QUEUE_AGE, LEAD_AGE, limit, RESULT_TTL, Math.ceil(HEARTBEAT_MS / 1000) + 60]);
+      return res.status(200).json({ ok: true, jobs: (jobs || []).map(JSON.parse), offline_leads: (leads || []).map(JSON.parse) });
     }
-
-    // 6. ПК Петра (petr_bot.py) подтверждает обработку задания
     if (req.method === "POST" && action === "ack") {
-      if (!isAuthorizedBot(req)) {
-        return res.status(401).json({ ok: false, error: "Unauthorized" });
-      }
-      const body = parseBody(req);
-      const jobId = String(body.jobId || "").trim();
-      if (!jobId) {
-        return res.status(400).json({ ok: false, error: "Missing jobId" });
-      }
-      const items = await redisCmd(["LRANGE", "petr:processing", 0, -1]);
-      for (const raw of items) {
-        let parsed = null;
-        try {
-          parsed = JSON.parse(raw);
-        } catch (_) {
-          parsed = null;
-        }
-        if (parsed && parsed.jobId === jobId) {
-          await redisCmd(["LREM", "petr:processing", 0, raw]);
-        }
-      }
+      const jobId = String(bodyOf(req).jobId || "");
+      if (!validJobId(jobId)) return fail(400, "Invalid jobId");
+      await lua("removeJob('petr:processing', ARGV[1]); return 1", [jobId]);
       return res.status(200).json({ ok: true });
     }
-
-    // 7. ПК Петра (petr_bot.py) возвращает готовый ответ
+    if (req.method === "POST" && action === "progress") {
+      const body = bodyOf(req);
+      const jobId = String(body.jobId || "");
+      const reply = String(body.reply || "").slice(0, 4000);
+      if (!validJobId(jobId) || !reply.trim()) return fail(400, "Invalid progress");
+      const accepted = Number(await lua(`
+local previous = decode(redis.call('GET', 'petr:res:' .. ARGV[1]))
+if previous and previous.status == 'done' then return 0 end
+redis.call('SET', 'petr:res:' .. ARGV[1], ARGV[2], 'EX', ARGV[3])
+return 1`, [jobId, JSON.stringify({ status: "streaming", reply }), RESULT_TTL]));
+      return res.status(200).json({ ok: true, accepted: accepted === 1 });
+    }
     if (req.method === "POST" && action === "reply") {
-      if (!isAuthorizedBot(req)) {
-        return res.status(401).json({ ok: false, error: "Unauthorized" });
-      }
-      const body = parseBody(req);
-      const jobId = String(body.jobId || "").trim();
+      const body = bodyOf(req);
+      const jobId = String(body.jobId || "");
       const reply = String(body.reply || "").trim().slice(0, 4000);
-      if (!jobId || !reply) {
-        return res.status(400).json({ ok: false, error: "Missing jobId or reply" });
-      }
-      const calc = body.calc && typeof body.calc === "object" ? body.calc : null;
-      await redisCmd([
-        "SET",
-        `petr:res:${jobId}`,
-        JSON.stringify({ status: "done", reply, calc }),
-        "EX",
-        180,
-      ]);
-      return res.status(200).json({ ok: true });
+      if (!validJobId(jobId) || !reply) return fail(400, "Invalid jobId or empty reply");
+      const calc = body.calc && typeof body.calc === "object" && !Array.isArray(body.calc) ? body.calc : null;
+      const accepted = Number(await lua(REPLY_LUA, [jobId, JSON.stringify({ status: "done", reply, calc }), RESULT_TTL]));
+      return res.status(200).json({ ok: true, accepted: accepted === 1 });
     }
-
-    return res.status(400).json({ ok: false, error: "Unknown action" });
+    return fail(400, "Unknown action");
   } catch (err) {
-    console.error("webchat error:", err);
-    // Не отдаём внутренние сообщения об ошибках (Redis URL, имена ключей) наружу.
-    return res.status(500).json({ ok: false, error: "Internal error" });
+    console.error("webchat:", err?.name || "Error");
+    return fail(503, "Chat temporarily unavailable; please retry");
   }
 }
