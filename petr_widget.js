@@ -8,10 +8,11 @@
   const EMAIL_ADDR = "designer.85@bk.ru";
 
   function getClientId() {
-    let id = localStorage.getItem("petr_client_id");
-    if (!id) {
+    let id = "";
+    try { id = localStorage.getItem("petr_client_id") || ""; } catch (_) {}
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(id) || ["anon", "anonymous"].includes(id)) {
       id = "web_" + Math.random().toString(36).slice(2, 10) + "_" + Date.now().toString(36);
-      localStorage.setItem("petr_client_id", id);
+      try { localStorage.setItem("petr_client_id", id); } catch (_) {}
     }
     return id;
   }
@@ -105,7 +106,7 @@
   const launcher = document.createElement("button");
   launcher.id = "petr-launcher";
   launcher.type = "button";
-  launcher.innerHTML = `<span class="petr-dot offline" id="petrLauncherDot"></span><span id="petrLauncherLabel">Чат с инженером</span>`;
+  launcher.innerHTML = `<span class="petr-dot offline" id="petrLauncherDot"></span><span id="petrLauncherLabel">Чат с Петром</span>`;
 
   const box = document.createElement("div");
   box.id = "petr-box";
@@ -115,7 +116,7 @@
   box.innerHTML = `
     <div class="petr-header">
       <div class="petr-title-wrap">
-        <div class="petr-title"><span class="petr-dot offline" id="petrHeaderDot"></span>Пётр • Консультант</div>
+        <div class="petr-title"><span class="petr-dot offline" id="petrHeaderDot"></span>Пётр • ИИ-помощник</div>
         <div class="petr-sub" id="petrStatusText">Пн–Пт с 9:00 до 20:00</div>
       </div>
       <div class="petr-header-actions">
@@ -157,8 +158,8 @@
     launcherDot.classList.toggle("offline", !online);
     headerDot.classList.toggle("offline", !online);
     launcherLabel.textContent = online
-      ? "Чат с инженером • Онлайн"
-      : "Чат с инженером • Пн–Пт 9:00–20:00";
+      ? "Чат с Петром • Онлайн"
+      : "Чат с Петром • Пн–Пт 9:00–20:00";
     statusText.textContent = online
       ? "Онлайн • Пн–Пт с 9:00 до 20:00"
       : "Не в сети • Пн–Пт с 9:00 до 20:00";
@@ -203,65 +204,118 @@
     } catch (_) {}
   }
 
+  const PENDING_KEY = "petr_pending_job_v2";
+
+  function pendingRead() {
+    try { return JSON.parse(sessionStorage.getItem(PENDING_KEY) || "null"); }
+    catch (_) { return null; }
+  }
+  function pendingWrite(value) {
+    try {
+      if (value) sessionStorage.setItem(PENDING_KEY, JSON.stringify(value));
+      else sessionStorage.removeItem(PENDING_KEY);
+    } catch (_) {}
+  }
+
+  async function requestJson(url, options = {}) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    try {
+      const response = await fetch(url, { ...options, cache: "no-store", signal: controller.signal });
+      const data = await response.json();
+      if (!response.ok || !data.ok) {
+        const err = new Error(response.status === 429 ? "rate" : response.status === 503 ? "busy" : "network");
+        err.status = response.status;
+        throw err;
+      }
+      return data;
+    } finally { clearTimeout(timer); }
+  }
+
+  async function waitForReply(pending, typingEl) {
+    // Не выдаём ложный отказ через 45 секунд. Ожидаем тот же jobId,
+    // переживаем обрывы check и не отправляем клиентский вопрос повторно.
+    let networkErrors = 0;
+    while (true) {
+      await new Promise(resolve => setTimeout(resolve, document.hidden || !isOpen ? 4000 : 1000));
+      try {
+        const data = await requestJson(`${API_BASE}?action=check&jobId=${encodeURIComponent(pending.jobId)}`);
+        networkErrors = 0;
+        if (data.status === "done" && data.reply) {
+          typingEl.remove();
+          addMessage(data.reply, "bot");
+          pendingWrite(null);
+          return;
+        }
+        if (data.status === "expired") {
+          typingEl.remove();
+          addMessage(`Срок хранения запроса истёк. Повторите вопрос или напишите на ${EMAIL_ADDR}.`, "bot");
+          pendingWrite(null);
+          return;
+        }
+        // Только готовый ответ целиком. Никакого отображения токенов/модели.
+        typingEl.textContent = Date.now() - pending.createdAt > 45000
+          ? "Ответ занимает больше времени. Продолжаю ждать — повторять вопрос не нужно."
+          : "Пётр готовит ответ...";
+      } catch (_) {
+        networkErrors += 1;
+        typingEl.textContent = `Связь с сайтом временно прервалась. Продолжаю проверять ответ. Для срочной связи: ${EMAIL_ADDR}.`;
+        await new Promise(resolve => setTimeout(resolve, Math.min(15000, 2000 * networkErrors)));
+      }
+    }
+  }
+
   async function sendMessage(text) {
     text = String(text || "").trim();
     if (!text || isSending) return;
     isSending = true;
     sendBtn.disabled = true;
-
     addMessage(text, "user");
     inputEl.value = "";
-    const typingEl = addMessage("Пётр печатает...", "bot typing");
-
+    const typingEl = addMessage("Пётр готовит ответ...", "bot typing");
     try {
-      const sendResp = await fetch(`${API_BASE}?action=send`, {
+      const data = await requestJson(`${API_BASE}?action=send`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ clientId, message: text, context: currentContext }),
       });
-      const sendData = await sendResp.json();
-
-      if (!sendData.ok || sendData.status === "offline") {
+      if (data.status === "offline" || data.online === false) {
         typingEl.remove();
         setOnlineUi(false);
-        await saveOfflineMessage(text);
-        addMessage(
-          `Сейчас я временно не в сети (график Пн–Пт с 9:00 до 20:00). Ваше сообщение сохранил — оставьте здесь же email или телефон, и как только подключусь, сразу отвечу. Срочно можно написать на ${EMAIL_ADDR}.`,
-          "bot"
-        );
+        // API уже сохранил сообщение. Не дублируем его вторым POST lead.
+        addMessage(`Сейчас я временно не в сети. Ваше сообщение сохранено как заявка. Для обратной связи оставьте email или телефон. Срочно можно написать на ${EMAIL_ADDR}.`, "bot");
         return;
       }
-
+      if (!data.jobId) throw new Error("network");
       setOnlineUi(true);
-      const jobId = sendData.jobId;
-      const deadline = Date.now() + 45000;
-      let finalReply = null;
-
-      while (Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, 1500));
-        const chk = await fetch(`${API_BASE}?action=check&jobId=${encodeURIComponent(jobId)}`);
-        const chkData = await chk.json();
-        if (chkData.status === "done" && chkData.reply) {
-          finalReply = chkData.reply;
-          break;
-        }
-        if (chkData.status === "expired") break;
-      }
-
+      const pending = { jobId: data.jobId, clientId, text, context: currentContext, createdAt: Date.now() };
+      pendingWrite(pending);
+      await waitForReply(pending, typingEl);
+    } catch (error) {
       typingEl.remove();
-      if (finalReply) {
-        addMessage(finalReply, "bot");
-      } else {
-        addMessage(`Не успел получить ответ. Попробуйте повторить сообщение или напишите на ${EMAIL_ADDR}.`, "bot");
-      }
-    } catch (_) {
-      typingEl.remove();
-      addMessage(`Временная ошибка связи. Можно написать в MAX или на ${EMAIL_ADDR}.`, "bot");
+      addMessage(error.message === "rate"
+        ? `Достигнут лимит сообщений. Попробуйте позже или напишите на ${EMAIL_ADDR}.`
+        : error.message === "busy"
+          ? `Сервис временно недоступен или очередь заполнена. Попробуйте позже; для срочной связи: ${EMAIL_ADDR}.`
+          : `Не удалось подтвердить отправку сообщения. Проверьте связь. Можно написать в MAX или на ${EMAIL_ADDR}.`, "bot");
     } finally {
       isSending = false;
       sendBtn.disabled = false;
-      inputEl.focus();
+      if (isOpen) inputEl.focus();
     }
+  }
+
+  async function resumePendingJob() {
+    const pending = pendingRead();
+    if (!pending || pending.clientId !== clientId || !/^job_[A-Za-z0-9_]+$/.test(pending.jobId || "")) return;
+    if (isSending) return;
+    isSending = true;
+    sendBtn.disabled = true;
+    if (pending.context) currentContext = pending.context;
+    addMessage(pending.text || "Предыдущий вопрос", "user");
+    const typingEl = addMessage("Продолжаю ожидание ответа на предыдущий вопрос...", "bot typing");
+    try { await waitForReply(pending, typingEl); }
+    finally { isSending = false; sendBtn.disabled = false; }
   }
 
   function openChat(context, prefill) {
@@ -271,10 +325,22 @@
     box.classList.add("open");
     startStatusPolling();
     if (!messagesEl.children.length) {
-      addMessage("Здравствуйте! Я Пётр. Чем могу помочь? Задавайте любой вопрос.", "bot");
+      addMessage("Здравствуйте! Я Пётр, ИИ-помощник Дмитрия. Чем могу помочь?", "bot");
     }
     refreshStatus();
     if (prefill) {
+      // Кнопка калькулятора в index.html раньше не передавала объём и аварии.
+      // Дополняем её сообщение из существующих полей, без изменения главной.
+      if (/калькулятор/i.test(context || "") && document.getElementById("chkGOCHS")?.checked) {
+        const volume = Number(document.getElementById("calcVolume")?.value);
+        const accidents = Number(document.getElementById("calcAccidents")?.value);
+        if (Number.isFinite(volume) && volume > 0 && !/м[³3]|куб/i.test(prefill)) {
+          prefill += ` Строительный объём: ${volume} м³.`;
+        }
+        if (Number.isFinite(accidents) && accidents > 0 && !/источник|потенциальн.*авар/i.test(prefill)) {
+          prefill += ` ${Math.floor(accidents)} источников аварий.`;
+        }
+      }
       sendMessage(prefill);
     } else {
       inputEl.focus();
@@ -316,4 +382,5 @@
   launcher.setAttribute("aria-expanded", "false");
   window.openPetrChat = openChat;
   refreshStatus();
+  resumePendingJob();
 })();
