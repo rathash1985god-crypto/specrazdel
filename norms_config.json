@@ -1,5 +1,5 @@
 {
-  "last_checked": "2026-12-09",
+  "last_checked": "2026-12-10",
   "baseline": "Перечень НД по Приказу Росстандарта от 28.11.2025 № 2594 (ред. от 21.01.2026)",
   "active_norms": [
     {
@@ -109,7 +109,7 @@
       "area": "Внутренний противопожарный водопровод",
       "status": "ACTIVE",
       "monitor_url": "https://sudact.ru/law/prikaz-mchs-rossii-ot-27072020-n-559/",
-      "last_status_hash": "27059cf93f358201",
+      "last_status_hash": "fa4570bd84b6112f",
       "detected_status": "ДЕЙСТВУЕТ",
       "detected_edition_date": "18.05.2026",
       "detected_effective_date": "",
