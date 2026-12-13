@@ -261,7 +261,8 @@ return 1`, [jobId, JSON.stringify({ status: "streaming", reply }), RESULT_TTL]))
     }
     return fail(400, "Unknown action");
   } catch (err) {
-    console.error("webchat:", err?.name || "Error");
+    console.error("webchat:", err?.message || String(err));
     return fail(503, "Chat temporarily unavailable; please retry");
   }
 }
+
