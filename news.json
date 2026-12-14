@@ -1,5 +1,17 @@
 [
   {
+    "id": 29,
+    "date": "14.12.2026",
+    "title": "Decision Models в Copilot: автоматизация классификации для инженеров",
+    "content": "Microsoft открыла доступ к функционалу Decision Models в GitHub Copilot для программатического использования. Новая технология позволяет агентам и скриптам мгновенно классифицировать задачи, маршрутизировать запросы и оценивать качество решений без участия человека, используя структурированные вероятностные ответы.",
+    "full_content": "<p class=\"article-lead\"><strong>Microsoft открыла доступ к функционалу Decision Models в GitHub Copilot для программатического использования. Новая технология позволяет агентам и скриптам мгновенно классифицировать задачи, маршрутизировать запросы и оценивать качество решений без участия человека, используя структурированные вероятностные ответы.</strong></p>\n\n<h2 class=\"article-heading\">Что изменилось</h2>\n\n<p>Компания Microsoft представила функционал Decision Models в режиме public preview для интеграции через Copilot SDK. Это нововведение позволяет автоматизированным рабочим процессам выполнять быструю классификацию и оценку ответов, минуя традиционный цикл чата.</p>\n\n<p>Технология опирается на структурированные вопросы с вероятностными ответами, что обеспечивает высокую скорость обработки данных. Доступ к возможностям осуществляется через RPC метод decisions.ask во всех клиентах Copilot SDK.</p>\n\n<p>В системе реализована поддержка обнаружения моделей через команду models.list, где доступны специализированные решения gpt-6-luna-decisions и microsoft-decision-1-1 для задач принятия решений.</p>\n\n<ul>\n\n<li>Функционал доступен в режиме public preview</li>\n\n<li>Поддерживает до 32 структурированных вопроса над общим контекстом в одном запросе</li>\n\n<li>Вызов headless возможен через copilot -p с опцией --decision</li>\n\n<li>Результат возвращается в виде краткого текста или JSONL для интеграции со скриптами</li>\n\n</ul>\n\n<p class=\"article-source\">Первоисточник: <a href=\"https://blog.github.com/changelog/2026-12-12-decision-models-in-github-copilot-cli-and-sdk/\" rel=\"noopener noreferrer\" target=\"_blank\">AI News Radar (GitHub Changelog)</a>.</p>",
+    "direction": "Технологии и программное обеспечение для проектировщиков",
+    "category": "design",
+    "source_url": "https://blog.github.com/changelog/2026-12-12-decision-models-in-github-copilot-cli-and-sdk/",
+    "published_at_iso": "2026-12-14T07:56:04+05:00",
+    "url": "https://www.specrazdel56.ru/news/2026/12/14/29-decision-models-v-copilot-avtomatizatsiya-klassifikatsii-dlya-inzhenerov.html"
+  },
+  {
     "id": 28,
     "date": "13.12.2026",
     "title": "Вышло nanoCAD Облака точек 26: новая конфигурация «Стройконтроль» и векторизация",
